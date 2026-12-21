@@ -7,6 +7,8 @@ A distributed hot/cold streaming telemetry lakehouse for pico-satellite and soun
 ![Redpanda](https://img.shields.io/badge/Redpanda-v23.3-E21B23?logo=apachekafka&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
 
+- **Architecture & Schema Docs (GitHub Pages):** https://rishe17.github.io/telemetry-pipeline/
+
 ---
 
 ## Problem & Approach

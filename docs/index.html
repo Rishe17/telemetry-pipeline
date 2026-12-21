@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CanSat Telemetry Lakehouse — Architecture &amp; Schema Docs</title>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
+  <style>
+    :root {
+      --bg: #080c12; --panel: #0e141e; --card: #131b28; --border: #1f2b3d;
+      --text: #e6edf5; --muted: #93a3b8; --accent: #f59e0b; --cyan: #38bdf8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.55; padding: 28px 20px 64px;
+    }
+    .wrap { max-width: 1080px; margin: 0 auto; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px; border-bottom: 1px solid var(--border); padding-bottom: 20px; margin-bottom: 24px; }
+    h1 { font-size: 1.75rem; letter-spacing: -0.02em; }
+    h1 span { color: var(--accent); }
+    .sub { color: var(--muted); font-size: 0.95rem; margin-top: 4px; max-width: 720px; }
+    .links { display: flex; gap: 10px; flex-wrap: wrap; }
+    a.btn { color: var(--text); text-decoration: none; border: 1px solid var(--border); background: var(--panel); padding: 8px 14px; border-radius: 8px; font-size: 0.85rem; font-weight: 600; }
+    a.btn.primary { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.45); color: var(--accent); }
+    section.panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin-bottom: 20px; }
+    h2 { font-size: 1.08rem; margin-bottom: 12px; }
+    .mermaid { background: var(--card); border-radius: 8px; padding: 14px; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.84em; color: var(--cyan); }
+    pre { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 14px; overflow-x: auto; font-size: 0.83rem; color: #cbd5e1; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 14px; }
+    .card h3 { font-size: 0.92rem; color: var(--accent); margin-bottom: 6px; }
+    .card p { font-size: 0.85rem; color: var(--muted); }
+    footer { margin-top: 28px; color: var(--muted); font-size: 0.82rem; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+    footer a { color: var(--cyan); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>CanSat <span>Telemetry Pipeline</span></h1>
+        <p class="sub">Hot/cold streaming telemetry lakehouse architecture: Redpanda (Kafka) ingestion, TimescaleDB hypertables + Grafana cockpit, and MinIO Snappy Parquet queried via DuckDB.</p>
+      </div>
+      <div class="links">
+        <a class="btn primary" href="https://github.com/Rishe17/telemetry-pipeline">GitHub Repository</a>
+        <a class="btn" href="https://rishe17.github.io/cansat-sense-fusion/">SenseFusion Benchmarks</a>
+      </div>
+    </header>
+
+    <section class="panel">
+      <h2>Hot / Cold Lakehouse Architecture</h2>
+      <div class="mermaid">
+flowchart LR
+    subgraph Ingest["Ingestion Daemon (ingestion/daemon.py)"]
+        SIM["Simulator (--mode sim)"]
+        CSV["CSV Replay (--mode replay)"]
+        SER["LoRa Serial (--mode serial)"]
+        WS["WS Bridge (--mode bridge)"]
+    end
+    SIM & CSV & SER & WS --> PARSE["TelemetryPacket\n(Pydantic + CRC16)"]
+    PARSE --> RP["Redpanda Broker\ncansat.telemetry.raw (:19092)"]
+    RP --> SW["Stream Worker\nFlightStateEstimator + Anomaly Trap"]
+    SW -->|Hot Path| TS["TimescaleDB PG16 (:5432)\nraw_telemetry · flight_events\ntelemetry_1s_summary"]
+    TS --> GF["Grafana (:3000)\n7-Panel Dashboard"]
+    SW -->|"Cold Path (50 pkts / 5s)"| MN["MinIO S3 (:9000)\nSnappy Parquet"]
+    MN --> DB["DuckDB OLAP\npost_flight_analytics.py"]
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>TimescaleDB Schema Reference (<code>storage/timescaledb/01_init_hypertable.sql</code>)</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3><code>raw_telemetry</code> (Hypertable · 1h chunks)</h3>
+          <p>27 columns covering kinematics (<code>altitude_m</code>, <code>velocity_mps</code>, <code>accel_*</code>, <code>gyro_*</code>), environment (<code>pressure_hpa</code>, <code>temperature_c</code>, <code>humidity_pct</code>, <code>dew_point_c</code>, <code>air_density_kg_m3</code>), GPS, attitude, and ML anomaly scores. Indexed by packet, stage, and mission.</p>
+        </div>
+        <div class="card">
+          <h3><code>flight_events</code> &amp; <code>telemetry_1s_summary</code></h3>
+          <p><code>flight_events</code> stores apogee, parachute, and deduplicated AI anomaly triggers. <code>telemetry_1s_summary</code> is a continuous aggregate materialized view bucketed per second per mission.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Pre-Provisioned Grafana Dashboard (7 Panels)</h2>
+      <table>
+        <thead>
+          <tr><th>#</th><th>Panel Title</th><th>Type</th><th>Query Target</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>1</td><td>Current Altitude</td><td>Stat</td><td>Latest <code>altitude_m</code> from <code>raw_telemetry</code></td></tr>
+          <tr><td>2</td><td>Vertical Velocity (Δh/Δt)</td><td>Stat</td><td>Latest <code>velocity_mps</code> from <code>raw_telemetry</code></td></tr>
+          <tr><td>3</td><td>Flight Stage</td><td>Stat</td><td>Latest <code>flight_stage</code> from <code>raw_telemetry</code></td></tr>
+          <tr><td>4</td><td>Battery Voltage</td><td>Gauge</td><td>Latest <code>battery_v</code> (3.0V–4.2V thresholds)</td></tr>
+          <tr><td>5</td><td>Altitude &amp; Descent Velocity Profile</td><td>Time Series</td><td><code>altitude_m</code> &amp; <code>velocity_mps</code> over <code>$__timeFilter(time)</code></td></tr>
+          <tr><td>6</td><td>Tri-Axis Accelerometer (G)</td><td>Time Series</td><td><code>accel_x_g</code>, <code>accel_y_g</code>, <code>accel_z_g</code></td></tr>
+          <tr><td>7</td><td>Live Flight Events &amp; Anomaly Stream</td><td>Table</td><td>Latest 20 rows from <code>flight_events</code></td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="panel">
+      <h2>Run Locally</h2>
+      <pre>docker compose up -d
+pip install -r requirements.txt
+pytest tests/test_integration.py -v
+
+# Terminal 1: stream worker (TimescaleDB + MinIO Parquet)
+python stream_processing/stream_worker.py
+
+# Terminal 2: ingest telemetry (sim | replay | serial | bridge)
+python ingestion/daemon.py --mode sim --rate 10.0
+
+# Cold-path OLAP report via DuckDB over MinIO S3
+python analytics/post_flight_analytics.py --mission-id MISSION_SIM_01 --json</pre>
+    </section>
+
+    <footer>
+      <span>Built by <a href="https://github.com/Rishe17">Gurbashish Sena Nayak</a> · MIT License</span>
+      <span>Static documentation site · Local Docker stack required for live streaming</span>
+    </footer>
+  </div>
+  <script>mermaid.initialize({ startOnLoad: true, theme: "dark" });</script>
+</body>
+</html>
